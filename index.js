@@ -67,7 +67,7 @@ async function sendWarning(sock, groupJid, participant, key, lang = "fa") {
   const text = messages[lang].warning
     .replace("{count}", String(count))
     .replace("{max}", String(config.maxWarnings));
-  await sock.sendMessage(groupJid, { text }, { quoted: { key, message: { conversation: "" } } }).catch(() => {});
+  await sock.sendMessage(groupJid, { text }).catch(() => {});
   if (count >= config.maxWarnings) {
     await sock.groupParticipantsUpdate(groupJid, [participant], "remove").catch(() => {});
     warnings.delete(warningKey);
@@ -82,7 +82,7 @@ async function handleGroupMessage(sock, sessionPhone, msg) {
   const text = getText(msg);
   const settings = getGroupSettings(groupJid);
   const senderIsAdmin = await isGroupAdmin(sock, groupJid, participant);
-  const command = text.match(/^\.(antilink|status|security)(?:\s+(on|off))?$/i);
+  const command = text.match(/^\.(antilink|status)(?:\s+(on|off))?$/i);
 
   if (command && senderIsAdmin) {
     const action = (command[2] || "").toLowerCase();
@@ -93,7 +93,7 @@ async function handleGroupMessage(sock, sessionPhone, msg) {
       });
       return;
     }
-    if (command[1].toLowerCase() === "status" || command[1].toLowerCase() === "security") {
+    if (command[1].toLowerCase() === "status") {
       await sock.sendMessage(groupJid, {
         text: messages.fa.status.replace("{antiLink}", settings.antiLink ? "فعال / ON" : "خاموش / OFF")
       });
