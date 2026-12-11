@@ -18,7 +18,7 @@ const groupSettings = new Map();
 const warnings = new Map();
 const recentMessages = new Map();
 const panelSessions = new Map();
-const panelPassword = process.env.PANEL_PASSWORD || "";
+const panelPassword = process.env.PANEL_PASSWORD || config.apiToken;
 
 app.use(express.json({ limit: "32kb" }));
 
