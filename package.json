@@ -1,0 +1,21 @@
+{
+  "name": "sentinel-x-whatsapp-security-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SENTINEL-X - WhatsApp group security and moderation bot",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js && node --check config.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.18",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pino": "^9.6.0"
+  }
+}
