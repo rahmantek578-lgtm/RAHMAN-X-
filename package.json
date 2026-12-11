@@ -10,7 +10,7 @@
     "check": "node --check index.js && node --check config.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.18",
