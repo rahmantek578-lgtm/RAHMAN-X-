@@ -3,7 +3,6 @@ import express from "express";
 import pino from "pino";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   default as makeWASocket,
   DisconnectReason,
@@ -17,24 +16,12 @@ const sessions = new Map();
 const groupSettings = new Map();
 const warnings = new Map();
 const recentMessages = new Map();
-const panelSessions = new Map();
-const panelPassword = process.env.PANEL_PASSWORD || config.apiToken;
+const pairAttempts = new Map();
 
 app.use(express.json({ limit: "32kb" }));
 
 function safePhone(value) {
   return String(value || "").replace(/\D/g, "").slice(0, 15);
-}
-
-function authorized(req, res, next) {
-  const cookie = req.headers.cookie || "";
-  const match = cookie.match(/(?:^|;\\s*)sx_session=([a-f0-9]+)/);
-  const session = match ? panelSessions.get(match[1]) : null;
-  if (!session || session.expiresAt < Date.now()) {
-    if (match) panelSessions.delete(match[1]);
-    return res.status(401).json({ ok: false, error: "ابتدا وارد پنل مدیریت شو / Please sign in." });
-  }
-  next();
 }
 
 function getText(message) {
@@ -180,26 +167,6 @@ async function startSession(phone, requestPairing = false) {
   return record.pairingCode;
 }
 
-app.post("/login", (req, res) => {
-  if (!panelPassword) return res.status(503).json({ ok: false, error: "رمز مدیریت روی سرور تنظیم نشده است." });
-  const supplied = Buffer.from(String(req.body?.password || ""));
-  const expected = Buffer.from(panelPassword);
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    return res.status(401).json({ ok: false, error: "رمز مدیریت نادرست است." });
-  }
-  const sessionId = randomBytes(32).toString("hex");
-  panelSessions.set(sessionId, { expiresAt: Date.now() + 8 * 60 * 60 * 1000 });
-  res.setHeader("Set-Cookie", `sx_session=${sessionId}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`);
-  res.json({ ok: true });
-});
-
-app.post("/logout", (req, res) => {
-  const match = (req.headers.cookie || "").match(/(?:^|;\\s*)sx_session=([a-f0-9]+)/);
-  if (match) panelSessions.delete(match[1]);
-  res.setHeader("Set-Cookie", "sx_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0");
-  res.json({ ok: true });
-});
-
 app.get("/", (_req, res) => {
   res.type("html").send(`<!doctype html>
 <html lang="fa" dir="rtl">
@@ -227,16 +194,15 @@ footer{text-align:center;color:#72839c;font-size:11px;margin-top:28px;line-heigh
 @media(max-width:720px){.grid{grid-template-columns:1fr}.features{grid-template-columns:1fr}.hero{padding-top:32px}.wrap{padding-inline:14px}}
 </style></head>
 <body>
-<div class="loginShade" id="loginShade"><form class="loginCard" id="loginForm"><div class="logo">X</div><h2 style="margin-top:16px">ورود مدیر / Admin Login</h2><p>برای محافظت از اتصال واتساپ، رمز مدیریت را وارد کن. این رمز با کلید داخلی API فرق دارد و در صفحه عمومی نمایش داده نمی‌شود.</p><label for="adminPassword">رمز مدیریت / Admin password</label><input id="adminPassword" type="password" autocomplete="current-password" required><button id="loginBtn" type="submit">ورود امن / SECURE LOGIN</button><div class="loginError" id="loginError"></div></form></div>
 <main class="wrap">
-<header class="top"><div class="brand"><div class="logo">X</div><div><h1>SENTINEL-X</h1><div class="sub">WHATSAPP GROUP SECURITY • CONTROL CENTER</div></div></div><div class="topActions"><div class="pill">🛡️ Protect Your Group</div><button class="smallBtn" id="logoutBtn">خروج / Logout</button></div></header>
+<header class="top"><div class="brand"><div class="logo">X</div><div><h1>SENTINEL-X</h1><div class="sub">WHATSAPP GROUP SECURITY • CONTROL CENTER</div></div></div><div class="pill">🛡️ Protect Your Group</div></header>
 <section class="hero"><div class="eyebrow">SMART GROUP PROTECTION</div><h2>امنیت گروهت، تحت کنترل توست.</h2><p>پنل رسمی SENTINEL-X برای بررسی وضعیت سرور و شروع اتصال واتساپ. ساده، سریع و با هویت مستقل برند رحمان.</p></section>
 <section class="grid">
 <div class="card"><h3>وضعیت سیستم <span style="color:var(--cyan)">/ SYSTEM STATUS</span></h3><p class="hint">وضعیت سرویس از سرور خوانده می‌شود.</p>
 <div class="statusline"><span class="dot" id="dot"></span><span class="statusText" id="status">در حال بررسی...</span></div>
 <div class="metrics"><div class="metric"><small>اتصال‌های فعال / Connected</small><b id="count">—</b></div><div class="metric"><small>نام سیستم / Service</small><b style="font-size:17px">SENTINEL-X</b></div></div>
 </div>
-<div class="card"><h3>اتصال واتساپ <span style="color:var(--cyan)">/ PAIR DEVICE</span></h3><p class="hint">پس از ورود مدیر، شماره را با کد کشور وارد کن و کد اتصال را دریافت کن.</p>
+<div class="card"><h3>اتصال واتساپ <span style="color:var(--cyan)">/ PAIR DEVICE</span></h3><p class="hint">هر کاربر می‌تواند شماره واتساپ خودش را با کد کشور وارد کند و دستگاه خودش را متصل سازد. / Anyone can connect their own WhatsApp number.</p>
 <form id="pairForm"><label for="phone">شماره واتساپ با کد کشور / Phone number</label><input id="phone" inputmode="numeric" autocomplete="tel" placeholder="مثلاً 937XXXXXXXX" required>
 <button id="submit" type="submit">دریافت کد اتصال / GET PAIRING CODE</button></form><div class="notice" id="notice" role="status"></div>
 </div></section>
@@ -247,9 +213,6 @@ footer{text-align:center;color:#72839c;font-size:11px;margin-top:28px;line-heigh
 const statusEl=document.getElementById("status"),countEl=document.getElementById("count"),dot=document.getElementById("dot");
 async function refresh(){try{const r=await fetch("/health",{cache:"no-store"});if(!r.ok)throw new Error();const d=await r.json();statusEl.textContent="سرور فعال است / SERVER ONLINE";dot.style.background="var(--green)";countEl.textContent=d.connectedSessions??0}catch{statusEl.textContent="سرور در دسترس نیست / OFFLINE";dot.style.background="#e36b78";countEl.textContent="—"}}
 refresh();setInterval(refresh,15000);
-const loginShade=document.getElementById("loginShade");
-document.getElementById("loginForm").addEventListener("submit",async e=>{e.preventDefault();const btn=document.getElementById("loginBtn"),err=document.getElementById("loginError");btn.disabled=true;err.textContent="در حال بررسی...";try{const r=await fetch("/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({password:document.getElementById("adminPassword").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"ورود ناموفق بود");loginShade.classList.add("hidden");err.textContent="";}catch(x){err.textContent=x.message;}finally{btn.disabled=false;}});
-document.getElementById("logoutBtn").addEventListener("click",async()=>{await fetch("/logout",{method:"POST",credentials:"same-origin"});loginShade.classList.remove("hidden");document.getElementById("adminPassword").value="";});
 document.getElementById("pairForm").addEventListener("submit",async e=>{e.preventDefault();const btn=document.getElementById("submit"),box=document.getElementById("notice");box.style.display="block";box.textContent="درخواست در حال ارسال است...";btn.disabled=true;
 try{const r=await fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone:document.getElementById("phone").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"درخواست ناموفق بود");box.innerHTML='<div>کد اتصال / PAIRING CODE</div><div class="code"></div><div>در واتساپ به بخش دستگاه‌های متصل برو و گزینهٔ اتصال با شماره را انتخاب کن.</div>';box.querySelector(".code").textContent=d.pairingCode}catch(err){box.textContent="خطا: "+err.message}finally{btn.disabled=false}});
 </script></body></html>`);
@@ -263,7 +226,13 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.post("/pair", authorized, async (req, res) => {
+app.post("/pair", async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const recent = (pairAttempts.get(ip) || []).filter(t => now - t < 15 * 60 * 1000);
+  if (recent.length >= 5) return res.status(429).json({ ok: false, error: "تعداد درخواست زیاد است؛ ۱۵ دقیقه بعد دوباره تلاش کن. / Too many requests; try again in 15 minutes." });
+  recent.push(now);
+  pairAttempts.set(ip, recent);
   const phone = safePhone(req.body?.phone);
   if (phone.length < 8) {
     return res.status(400).json({ ok: false, error: "Send a valid phone number with country code, digits only." });
