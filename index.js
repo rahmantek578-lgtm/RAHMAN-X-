@@ -229,7 +229,7 @@ async function refresh(){try{const r=await fetch("/health",{cache:"no-store"});i
 refresh();setInterval(refresh,15000);
 document.getElementById("pairForm").addEventListener("submit",async e=>{e.preventDefault();const btn=document.getElementById("submit"),box=document.getElementById("result");box.style.display="block";box.textContent="درخواست در حال بررسی است... / REQUESTING";btn.disabled=true;
 try{const r=await fetch("/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone:document.getElementById("phone").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"اتصال شروع نشد.");box.innerHTML='<div style="text-align:center">کد اتصال شما / YOUR PAIRING CODE</div><div class="paircode"></div><button class="copy" type="button">کپی کد / COPY CODE</button><div style="text-align:center;color:var(--muted)">کد را فقط در واتساپ خودت وارد کن.</div>';box.querySelector(".paircode").textContent=d.pairingCode;box.querySelector(".copy").addEventListener("click",async()=>{await navigator.clipboard.writeText(d.pairingCode);box.querySelector(".copy").textContent="کپی شد / COPIED"});}catch(err){box.textContent="خطا / ERROR: "+err.message;}finally{btn.disabled=false}});
-</script></body></html> );
+</script></body></html>`);
 });
 app.get("/health", (_req, res) => {
   res.json({
