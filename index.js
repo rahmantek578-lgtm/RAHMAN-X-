@@ -133,7 +133,6 @@ async function startSession(phone, requestPairing = false) {
     auth: state,
     logger: logger.child({ phone }),
     printQRInTerminal: false,
-    browser: ["SENTINEL-X", "Chrome", "1.0.0"],
     markOnlineOnConnect: false,
     syncFullHistory: false
   });
@@ -155,10 +154,10 @@ async function startSession(phone, requestPairing = false) {
     if (connection === "close") {
       sessions.delete(phone);
       const status = lastDisconnect?.error?.output?.statusCode;
-      if (status !== DisconnectReason.loggedOut) {
+      if (state.creds.registered && status !== DisconnectReason.loggedOut) {
         setTimeout(() => startSession(phone).catch(err => logger.error(err)), 3000);
       } else {
-        logger.warn({ phone }, "Session logged out; remove its local session and pair again");
+        logger.warn({ phone, status, reason: lastDisconnect?.error?.message }, "Unregistered pairing session closed; waiting for a fresh pairing request");
       }
     }
   });
