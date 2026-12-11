@@ -3,6 +3,7 @@ import express from "express";
 import pino from "pino";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   default as makeWASocket,
   DisconnectReason,
@@ -16,6 +17,8 @@ const sessions = new Map();
 const groupSettings = new Map();
 const warnings = new Map();
 const recentMessages = new Map();
+const panelSessions = new Map();
+const panelPassword = process.env.PANEL_PASSWORD || "";
 
 app.use(express.json({ limit: "32kb" }));
 
@@ -24,9 +27,12 @@ function safePhone(value) {
 }
 
 function authorized(req, res, next) {
-  const supplied = req.get("x-api-token") || req.query.token;
-  if (!config.apiToken || supplied !== config.apiToken) {
-    return res.status(401).json({ ok: false, error: "Unauthorized" });
+  const cookie = req.headers.cookie || "";
+  const match = cookie.match(/(?:^|;\\s*)sx_session=([a-f0-9]+)/);
+  const session = match ? panelSessions.get(match[1]) : null;
+  if (!session || session.expiresAt < Date.now()) {
+    if (match) panelSessions.delete(match[1]);
+    return res.status(401).json({ ok: false, error: "ابتدا وارد پنل مدیریت شو / Please sign in." });
   }
   next();
 }
@@ -174,6 +180,26 @@ async function startSession(phone, requestPairing = false) {
   return record.pairingCode;
 }
 
+app.post("/login", (req, res) => {
+  if (!panelPassword) return res.status(503).json({ ok: false, error: "رمز مدیریت روی سرور تنظیم نشده است." });
+  const supplied = Buffer.from(String(req.body?.password || ""));
+  const expected = Buffer.from(panelPassword);
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    return res.status(401).json({ ok: false, error: "رمز مدیریت نادرست است." });
+  }
+  const sessionId = randomBytes(32).toString("hex");
+  panelSessions.set(sessionId, { expiresAt: Date.now() + 8 * 60 * 60 * 1000 });
+  res.setHeader("Set-Cookie", `sx_session=${sessionId}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`);
+  res.json({ ok: true });
+});
+
+app.post("/logout", (req, res) => {
+  const match = (req.headers.cookie || "").match(/(?:^|;\\s*)sx_session=([a-f0-9]+)/);
+  if (match) panelSessions.delete(match[1]);
+  res.setHeader("Set-Cookie", "sx_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0");
+  res.json({ ok: true });
+});
+
 app.get("/", (_req, res) => {
   res.type("html").send(`<!doctype html>
 <html lang="fa" dir="rtl">
@@ -192,24 +218,26 @@ h1{font-size:23px;letter-spacing:1.5px;margin:0}.sub{color:var(--muted);font-siz
 .grid{display:grid;grid-template-columns:1.1fr .9fr;gap:17px;margin-top:22px}.card{background:linear-gradient(150deg,#152138,#101827);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 16px 45px #0003}
 .card h3{font-size:17px;margin:0 0 8px}.hint{font-size:12px;color:var(--muted);line-height:1.8;margin:0 0 18px}
 .statusline{display:flex;align-items:center;gap:10px;margin-top:18px}.dot{width:10px;height:10px;border-radius:50%;background:#e6b65c;box-shadow:0 0 14px currentColor}.statusText{font-weight:bold}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.metric{background:#0b1322;border:1px solid var(--line);border-radius:14px;padding:14px}.metric small{display:block;color:var(--muted);margin-bottom:8px}.metric b{font-size:22px}
-label{display:block;color:#c9d7eb;font-size:12px;margin:14px 0 7px}input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #31425e;background:#0a1220;color:white;font-size:15px;outline:none}input:focus{border-color:var(--cyan)}
+label{display:block;color:#c9d7eb;font-size:12px;margin:14px 0 7px}
+.loginShade{position:fixed;inset:0;z-index:20;background:#050914eF;display:grid;place-items:center;padding:18px;backdrop-filter:blur(12px)}.loginCard{width:min(420px,100%);background:linear-gradient(150deg,#17243b,#0d1524);border:1px solid #344968;border-radius:22px;padding:25px;box-shadow:0 25px 90px #0009}.loginCard h2{margin:0 0 8px}.loginCard p{color:var(--muted);font-size:12px;line-height:1.8}.loginError{color:#ff929c;font-size:12px;min-height:18px;margin-top:10px}.topActions{display:flex;gap:8px;align-items:center}.smallBtn{width:auto;margin:0;padding:9px 13px;background:#18263d;color:#dceaff;border:1px solid var(--line)}.hidden{display:none!important}input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #31425e;background:#0a1220;color:white;font-size:15px;outline:none}input:focus{border-color:var(--cyan)}
 button{width:100%;border:0;border-radius:12px;padding:14px;margin-top:15px;background:linear-gradient(100deg,var(--cyan),#8295ff);color:#07111e;font-size:14px;font-weight:900;cursor:pointer}button:disabled{opacity:.55;cursor:wait}
 .notice{display:none;margin-top:14px;padding:13px;border-radius:12px;background:#0a1322;border:1px solid var(--line);line-height:1.8;overflow-wrap:anywhere}.code{font-size:24px;letter-spacing:4px;color:var(--cyan);font-weight:bold;direction:ltr;text-align:center;padding:12px}
 .features{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:17px}.feature{padding:17px;border-radius:16px;border:1px solid var(--line);background:#0e1727}.feature b{display:block;margin-bottom:7px}.feature span{font-size:12px;color:var(--muted);line-height:1.7}
 footer{text-align:center;color:#72839c;font-size:11px;margin-top:28px;line-height:2}
 @media(max-width:720px){.grid{grid-template-columns:1fr}.features{grid-template-columns:1fr}.hero{padding-top:32px}.wrap{padding-inline:14px}}
 </style></head>
-<body><main class="wrap">
-<header class="top"><div class="brand"><div class="logo">X</div><div><h1>SENTINEL-X</h1><div class="sub">WHATSAPP GROUP SECURITY • CONTROL CENTER</div></div></div><div class="pill">🛡️ Protect Your Group</div></header>
+<body>
+<div class="loginShade" id="loginShade"><form class="loginCard" id="loginForm"><div class="logo">X</div><h2 style="margin-top:16px">ورود مدیر / Admin Login</h2><p>برای محافظت از اتصال واتساپ، رمز مدیریت را وارد کن. این رمز با کلید داخلی API فرق دارد و در صفحه عمومی نمایش داده نمی‌شود.</p><label for="adminPassword">رمز مدیریت / Admin password</label><input id="adminPassword" type="password" autocomplete="current-password" required><button id="loginBtn" type="submit">ورود امن / SECURE LOGIN</button><div class="loginError" id="loginError"></div></form></div>
+<main class="wrap">
+<header class="top"><div class="brand"><div class="logo">X</div><div><h1>SENTINEL-X</h1><div class="sub">WHATSAPP GROUP SECURITY • CONTROL CENTER</div></div></div><div class="topActions"><div class="pill">🛡️ Protect Your Group</div><button class="smallBtn" id="logoutBtn">خروج / Logout</button></div></header>
 <section class="hero"><div class="eyebrow">SMART GROUP PROTECTION</div><h2>امنیت گروهت، تحت کنترل توست.</h2><p>پنل رسمی SENTINEL-X برای بررسی وضعیت سرور و شروع اتصال واتساپ. ساده، سریع و با هویت مستقل برند رحمان.</p></section>
 <section class="grid">
 <div class="card"><h3>وضعیت سیستم <span style="color:var(--cyan)">/ SYSTEM STATUS</span></h3><p class="hint">وضعیت سرویس از سرور خوانده می‌شود.</p>
 <div class="statusline"><span class="dot" id="dot"></span><span class="statusText" id="status">در حال بررسی...</span></div>
 <div class="metrics"><div class="metric"><small>اتصال‌های فعال / Connected</small><b id="count">—</b></div><div class="metric"><small>نام سیستم / Service</small><b style="font-size:17px">SENTINEL-X</b></div></div>
 </div>
-<div class="card"><h3>اتصال واتساپ <span style="color:var(--cyan)">/ PAIR DEVICE</span></h3><p class="hint">شماره را با کد کشور وارد کن. کد محرمانه API را فقط در همین پنل وارد کن و با کسی شریک نساز.</p>
+<div class="card"><h3>اتصال واتساپ <span style="color:var(--cyan)">/ PAIR DEVICE</span></h3><p class="hint">پس از ورود مدیر، شماره را با کد کشور وارد کن و کد اتصال را دریافت کن.</p>
 <form id="pairForm"><label for="phone">شماره واتساپ با کد کشور / Phone number</label><input id="phone" inputmode="numeric" autocomplete="tel" placeholder="مثلاً 937XXXXXXXX" required>
-<label for="token">کلید محرمانه پنل / API Token</label><input id="token" type="password" autocomplete="off" placeholder="API_TOKEN سرور" required>
 <button id="submit" type="submit">دریافت کد اتصال / GET PAIRING CODE</button></form><div class="notice" id="notice" role="status"></div>
 </div></section>
 <section class="features"><div class="feature"><b>🔗 ضدلینک / Anti-link</b><span>کنترل لینک‌های ارسالی در گروه</span></div><div class="feature"><b>⚡ ضداسپم / Anti-spam</b><span>شناسایی پیام‌های پیاپی و مزاحم</span></div><div class="feature"><b>🛡️ مدیریت گروه / Moderation</b><span>ابزارهای پایه محافظت و اخطار</span></div></section>
@@ -219,8 +247,11 @@ footer{text-align:center;color:#72839c;font-size:11px;margin-top:28px;line-heigh
 const statusEl=document.getElementById("status"),countEl=document.getElementById("count"),dot=document.getElementById("dot");
 async function refresh(){try{const r=await fetch("/health",{cache:"no-store"});if(!r.ok)throw new Error();const d=await r.json();statusEl.textContent="سرور فعال است / SERVER ONLINE";dot.style.background="var(--green)";countEl.textContent=d.connectedSessions??0}catch{statusEl.textContent="سرور در دسترس نیست / OFFLINE";dot.style.background="#e36b78";countEl.textContent="—"}}
 refresh();setInterval(refresh,15000);
+const loginShade=document.getElementById("loginShade");
+document.getElementById("loginForm").addEventListener("submit",async e=>{e.preventDefault();const btn=document.getElementById("loginBtn"),err=document.getElementById("loginError");btn.disabled=true;err.textContent="در حال بررسی...";try{const r=await fetch("/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({password:document.getElementById("adminPassword").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"ورود ناموفق بود");loginShade.classList.add("hidden");err.textContent="";}catch(x){err.textContent=x.message;}finally{btn.disabled=false;}});
+document.getElementById("logoutBtn").addEventListener("click",async()=>{await fetch("/logout",{method:"POST",credentials:"same-origin"});loginShade.classList.remove("hidden");document.getElementById("adminPassword").value="";});
 document.getElementById("pairForm").addEventListener("submit",async e=>{e.preventDefault();const btn=document.getElementById("submit"),box=document.getElementById("notice");box.style.display="block";box.textContent="درخواست در حال ارسال است...";btn.disabled=true;
-try{const r=await fetch("/pair",{method:"POST",headers:{"Content-Type":"application/json","x-api-token":document.getElementById("token").value},body:JSON.stringify({phone:document.getElementById("phone").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"درخواست ناموفق بود");box.innerHTML='<div>کد اتصال / PAIRING CODE</div><div class="code"></div><div>در واتساپ به بخش دستگاه‌های متصل برو و گزینهٔ اتصال با شماره را انتخاب کن.</div>';box.querySelector(".code").textContent=d.pairingCode}catch(err){box.textContent="خطا: "+err.message}finally{btn.disabled=false}});
+try{const r=await fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone:document.getElementById("phone").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"درخواست ناموفق بود");box.innerHTML='<div>کد اتصال / PAIRING CODE</div><div class="code"></div><div>در واتساپ به بخش دستگاه‌های متصل برو و گزینهٔ اتصال با شماره را انتخاب کن.</div>';box.querySelector(".code").textContent=d.pairingCode}catch(err){box.textContent="خطا: "+err.message}finally{btn.disabled=false}});
 </script></body></html>`);
 });
 
