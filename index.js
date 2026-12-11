@@ -3,11 +3,14 @@ import express from "express";
 import pino from "pino";
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  default as makeWASocket,
-  DisconnectReason,
-  useMultiFileAuthState
-} from "@whiskeysockets/baileys";
+import * as baileys from "@whiskeysockets/baileys";
+
+const makeWASocket =
+  typeof baileys.default === "function" ? baileys.default :
+  typeof baileys.default?.default === "function" ? baileys.default.default :
+  baileys.makeWASocket;
+
+const { DisconnectReason, useMultiFileAuthState } = baileys;
 import { config, messages } from "./config.js";
 
 const app = express();
